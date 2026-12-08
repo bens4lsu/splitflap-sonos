@@ -1036,8 +1036,28 @@
       function stopLiveModes() {
         clearClockTimer();
         clearWeatherTimer();
-        if (boardMode === "clock" || boardMode === "weather")
+        if (boardMode === "clock" || boardMode === "weather" || boardMode === "sonos")
           boardMode = "messages";
+      }
+      let lastSonosText = "";
+      function renderSonosText(text) {
+        if (typeof text !== "string") return;
+        lastSonosText = text.toUpperCase();
+        cancelAnimLoop();
+        isFlipping = false;
+        flipToTarget(messageToGrid(lastSonosText));
+      }
+      function startSonos() {
+        stopLiveModes();
+        boardMode = "sonos";
+        hideStatusBar();
+        document.getElementById("show-bar-dot").style.display = "none";
+        fetch("/api/sonos", { cache: "no-store" })
+          .then((r) => r.json())
+          .then((d) => {
+            if (boardMode === "sonos" && d?.ok && d.formatted) renderSonosText(d.formatted);
+          })
+          .catch(() => {});
       }
       function centerLine(text) {
         const line = Array.from((text || "").toUpperCase().trim()).slice(0, S.cols).join("");
@@ -1448,6 +1468,8 @@
             dynamicCSS.textContent = buildDynamicCSS();
             if (boardMode === "weather" && lastWeatherData)
               renderWeatherPeriod(lastWeatherData, weatherPeriodIndex);
+            if (boardMode === "sonos" && lastSonosText)
+              renderSonosText(lastSonosText);
             if (S.autoFit) applyAutoFit();
             requestAnimationFrame(() => {
               boardWrapper.classList.remove("fading");
@@ -1598,7 +1620,8 @@
           if (boardId) {
             ws.send(JSON.stringify({ type: "reconnect_board", boardId }));
           } else {
-            ws.send(JSON.stringify({ type: "register_board" }));
+            const sonosMode = new URLSearchParams(location.search).get("sonos") === "1";
+            ws.send(JSON.stringify({ type: "register_board", mode: sonosMode ? "sonos" : "messages" }));
           }
         };
         ws.onmessage = (e) => {
@@ -1612,7 +1635,7 @@
             case "registered":
               boardId = msg.boardId;
               boardSecret = msg.secret;
-              showPairScreen(boardId, boardSecret);
+              if (new URLSearchParams(location.search).get("sonos") === "1") { hidePairScreen(); startSonos(); } else { showPairScreen(boardId, boardSecret); }
               setCompanionState(false);
               break;
             case "reconnected":
@@ -1699,6 +1722,9 @@
                 stopLiveModes();
                 boardMode = "messages";
               }
+              break;
+            case "sonos_update":
+              if (boardMode === "sonos" && typeof msg.text === "string") renderSonosText(msg.text);
               break;
             case "flip_message":
               if (typeof msg.text === "string")

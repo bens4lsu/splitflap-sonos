@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
 const path = require("path");
+const { startSonosWatcher, getSonosSnapshot, formatSonosForBoard } = require("./sonos-bridge");
 
 const app = express();
 const server = http.createServer(app);
@@ -349,6 +350,11 @@ setInterval(
 
 app.get("/api/health", (_, res) => res.json({ ok: true, boards: boards.size }));
 
+app.get("/api/sonos", (_, res) => {
+  const snapshot = getSonosSnapshot();
+  res.json({ ok: true, ...snapshot, formatted: formatSonosForBoard(snapshot) });
+});
+
 app.get("/api/weather", async (req, res) => {
   try {
     const point = normalizeWeatherPoint(req.query.lat, req.query.lon);
@@ -469,7 +475,7 @@ function handleMsg(ws, msg) {
         secret,
         settings: null,
         messages: null,
-        mode: "messages",
+        mode: msg.mode === "sonos" ? "sonos" : "messages",
         weatherPoint: DEFAULT_WEATHER_POINT,
         weatherStation: "",
         locked: false, // true when companion is connected
@@ -759,6 +765,17 @@ const hb = setInterval(() => {
   });
 }, 30000);
 wss.on("close", () => clearInterval(hb));
+
+startSonosWatcher({
+  onChange: (snapshot) => {
+    for (const [, b] of boards) {
+      if (b.mode !== "sonos" || !b.boardWs) continue;
+      const cols = b.settings?.cols || 22;
+      const rows = b.settings?.rows || 5;
+      safeSend(b.boardWs, { type: "sonos_update", snapshot, text: formatSonosForBoard(snapshot, cols, rows) });
+    }
+  },
+});
 
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
